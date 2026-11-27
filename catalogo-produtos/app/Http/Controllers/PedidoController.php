@@ -9,7 +9,7 @@ use App\Models\ProdutoConfiguracao;
 use App\Models\ItemCarrinho;
 use App\Models\Produtos;
 use Illuminate\Http\Request;
-use CloudinaryLabs\CloudinaryLaravel\Facades\Cloudinary;
+use Cloudinary\Cloudinary;
 
 
 class PedidoController extends Controller
@@ -101,14 +101,14 @@ class PedidoController extends Controller
         // CLOUDINARY
         $fotoUrl = null;
         if ($request->hasFile('foto_inspiracao')) {
-            $upload = Cloudinary::upload($request->file('foto_inspiracao')->getRealPath(), [
+            $upload = app(Cloudinary::class)->uploadApi()->upload($request->file('foto_inspiracao')->getRealPath(), [
                 'folder' => 'bolos_inspiracao',
                 'transformation' => [
                     'quality' => 'auto',
                     'fetch_format' => 'auto'
                 ]
             ]);
-            $fotoUrl = $upload->getSecurePath();
+            $fotoUrl = $upload['secure_url'];
         }
     
         // Criar pedido
@@ -310,14 +310,14 @@ class PedidoController extends Controller
         // CLOUDINARY
         $fotoUrl = null;
         if ($request->hasFile('foto_inspiracao')) {
-            $upload = Cloudinary::upload($request->file('foto_inspiracao')->getRealPath(), [
+            $upload = app(Cloudinary::class)->uploadApi()->upload($request->file('foto_inspiracao')->getRealPath(), [
                 'folder' => 'bolos_inspiracao',
                 'transformation' => [
                     'quality' => 'auto',
                     'fetch_format' => 'auto'
                 ]
             ]);
-            $fotoUrl = $upload->getSecurePath();
+            $fotoUrl = $upload['secure_url'];
         }
 
         // Preparar os itens do pedido para o campo JSON

@@ -72,7 +72,7 @@ class ProdutosController extends Controller
         if ($request->hasFile('imagem')) {
             // Remove a imagem anterior, se houver
             if ($produtos->imagem) {
-                Storage::delete('public/' . $produtos->imagem);
+                Storage::disk('public')->delete($produtos->imagem);
             }
 
             // Salva a nova imagem

@@ -1,41 +1,30 @@
-@extends('layouts.main')
+@extends('layouts.painel')
+
+@section('titulo', 'Entrar')
 
 @section('content')
-<div class="create-container">
-    <div class="header-container">
-        <h1 class="titulo-form" id="titulo-form-membro">Entrar</h1>
-    </div>
-    <div class="card-body">
+<main class="pagina-entrar">
+    <form action="{{ route('login.submit') }}" method="POST" class="cartao-entrar">
+        @csrf
+        <img src="/img/logo_lacasadedoces-removebg-preview.png" alt="La Casa de Doces">
+        <h1>Painel da loja</h1>
+
         @if(session('error'))
-            <div class="alert alert-danger">
-                {{ session('error') }}
-            </div>
+            <div class="alerta alerta-erro" role="alert">{{ session('error') }}</div>
         @endif
+        @error('email')
+            <div class="alerta alerta-erro" role="alert">{{ $message }}</div>
+        @enderror
 
-        <form action="{{ route('login') }}" method="POST">
-            @csrf
-            <div class="mb-3">
-                <label for="email" class="form-label">Email</label>
-                <input type="email" name="email" id="email" class="form-control" value="{{ old('email') }}" required autofocus>
-                @error('email')
-                    <div class="text-danger">{{ $message }}</div>
-                @enderror
-            </div>
-
-            <div class="mb-3">
-                <label for="password" class="form-label">Senha</label>
-                <input type="password" name="password" id="password" class="form-control" required>
-                @error('password')
-                    <div class="text-danger">{{ $message }}</div>
-                @enderror
-            </div>
-
-            <div class="d-flex justify-content-between align-items-center">
-                <div>
-                    <button type="submit" class="btn btn-primary">Entrar</button>
-                </div>
-            </div>
-        </form>
-    </div>
-</div>
+        <label class="campo">Email
+            <input type="email" name="email" value="{{ old('email') }}" autocomplete="username" required autofocus>
+        </label>
+        <label class="campo">Senha
+            <input type="password" name="password" autocomplete="current-password" required>
+            @error('password')<span class="erro-campo">{{ $message }}</span>@enderror
+        </label>
+        <button type="submit" class="botao botao-escuro botao-grande botao-bloco">Entrar</button>
+        <a href="{{ route('catalogo.index') }}" class="botao botao-claro botao-bloco">Voltar ao catálogo</a>
+    </form>
+</main>
 @endsection

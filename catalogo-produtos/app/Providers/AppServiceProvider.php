@@ -24,5 +24,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Schema::defaultStringLength(191);
+
+        // Datas por extenso em português no painel ("sexta-feira, 27 de novembro")
+        \Illuminate\Support\Carbon::setLocale('pt_BR');
     }
 }

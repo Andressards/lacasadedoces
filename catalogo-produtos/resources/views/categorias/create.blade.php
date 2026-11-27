@@ -1,4 +1,4 @@
-@extends('layouts.main')
+@extends('layouts.painel')
 
 @section('content')
     <div class="create-container">

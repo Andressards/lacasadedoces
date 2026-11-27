@@ -13,6 +13,7 @@ class ProdutosController extends Controller
     {
         $search = $request->input('search');
         $produtos = Produtos::with('categoria')
+            ->withCount(['opcoes as opcoes_count' => fn ($q) => $q->where('ativo', true)])
             ->when($search, fn ($q) => $q->where('nome', 'like', "%{$search}%"))
             ->orderBy('nome')
             ->get();

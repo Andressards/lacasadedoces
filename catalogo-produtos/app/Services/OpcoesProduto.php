@@ -26,6 +26,7 @@ class OpcoesProduto
         $erros = [];
         $opcoes = [];
         $configuracoes = [];
+        $resumo = [];
         $precoAdicional = 0.0;
 
         foreach ($produto->opcoes as $opcao) {
@@ -83,6 +84,11 @@ class OpcoesProduto
                 $configuracoes[] = $configuracao;
                 $precoAdicional += (float) $configuracao->preco_adicional;
             }
+
+            $resumo[] = [
+                'opcao' => nome_curto_opcao($opcao->nome),
+                'valores' => collect($escolhidas)->pluck('valor')->implode(', '),
+            ];
         }
 
         ksort($opcoes);
@@ -92,6 +98,7 @@ class OpcoesProduto
             'preco_adicional' => round($precoAdicional, 2),
             'opcoes' => $opcoes,
             'configuracoes' => $configuracoes,
+            'resumo' => $resumo,
         ];
     }
 }

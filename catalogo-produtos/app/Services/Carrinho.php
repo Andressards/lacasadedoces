@@ -52,8 +52,20 @@ class Carrinho
             'imagem' => $produto->imagem,
             'quantidade' => $quantidade,
             'opcoes' => $processado['opcoes'],
+            'resumo' => $processado['resumo'] ?? [],
             'preco_total' => round($unitario * $quantidade, 2),
         ];
+    }
+
+    /** Quantidade total de unidades no carrinho (para o contador do topo). */
+    public function quantidadeTotal(): int
+    {
+        return (int) collect($this->itens())->sum('quantidade');
+    }
+
+    public function total(array $itens): float
+    {
+        return round(collect($itens)->sum('preco_total'), 2);
     }
 
     /**

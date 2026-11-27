@@ -70,7 +70,8 @@
 
         <div class="mb-3">
             <div class="form-check">
-                <input type="checkbox" name="obrigatorio" id="obrigatorio" class="form-check-input" {{ $opcao->obrigatorio ? 'checked' : '' }}>
+                <input type="hidden" name="obrigatorio" value="0">
+                <input type="checkbox" name="obrigatorio" id="obrigatorio" class="form-check-input" value="1" {{ $opcao->obrigatorio ? 'checked' : '' }}>
                 <label for="obrigatorio" class="form-check-label">Opção obrigatória</label>
             </div>
         </div>
@@ -82,6 +83,7 @@
                 <div class="row">
                     <div class="col-md-4">
                         <label class="form-label">Valor *</label>
+                        <input type="hidden" name="configuracoes[{{ $index }}][id]" value="{{ $config->id }}">
                         <input type="text" name="configuracoes[{{ $index }}][valor]" class="form-control" required
                                value="{{ $config->valor }}" placeholder="Ex: Chocolate, Brigadeiro">
                     </div>

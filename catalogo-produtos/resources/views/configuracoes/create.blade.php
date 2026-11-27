@@ -65,7 +65,8 @@
 
         <div class="mb-3">
             <div class="form-check">
-                <input type="checkbox" name="obrigatorio" id="obrigatorio" class="form-check-input" checked>
+                <input type="hidden" name="obrigatorio" value="0">
+                <input type="checkbox" name="obrigatorio" id="obrigatorio" class="form-check-input" value="1" checked>
                 <label for="obrigatorio" class="form-check-label">Opção obrigatória</label>
             </div>
         </div>

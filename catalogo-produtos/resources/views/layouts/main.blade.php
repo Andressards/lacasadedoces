@@ -45,6 +45,9 @@
                     <a href="/produtos/configuracoes" class="nav-link">Configurações</a>
                 </li>
                 <li class="nav-item">
+                    <a href="{{ route('register') }}" class="nav-link">Usuários</a>
+                </li>
+                <li class="nav-item">
                     <form action="/logout" method="POST">
                         @csrf
                         <a href="/logout" class="nav-link"
@@ -72,6 +75,11 @@
 
 <main class="d-flex flex-column">
     <div class="container-fluid flex-grow-1">
+        @auth
+            <div class="container">
+                @include('partials.alertas')
+            </div>
+        @endauth
         <div class="row">
             @yield('content') <!-- Onde a tela de login será exibida -->
         </div>

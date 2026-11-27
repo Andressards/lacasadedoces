@@ -6,63 +6,62 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Validator;
 
 class AuthController extends Controller
 {
-    // Exibe o formulário de login
     public function showLoginForm()
     {
         return view('auth.login');
     }
 
-    // Processa o login
     public function login(Request $request)
     {
-        $credentials = $request->only('email', 'password');
+        $credentials = $request->validate([
+            'email' => 'required|email',
+            'password' => 'required|string',
+        ]);
 
         if (Auth::attempt($credentials)) {
+            $request->session()->regenerate();
+
             return redirect()->intended('/produtos');
         }
 
         return back()->withErrors([
             'email' => 'As credenciais fornecidas são inválidas.',
-        ]);
+        ])->onlyInput('email');
     }
 
-    // Exibe o formulário de registro
+    // Cadastro de novos usuários do painel (somente para quem já está logado)
     public function showRegisterForm()
     {
         return view('auth.register');
     }
 
-    // Processa o registro
     public function register(Request $request)
     {
-        // Validação do formulário
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:8|confirmed',
         ]);
 
-        // Criação do novo usuário
-        $user = User::create([
+        User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
         ]);
 
-        // Realiza o login após o cadastro
-        Auth::login($user);
-
-        return redirect('/produtos');
+        // Mantém o usuário atual logado; o novo usuário entra com a própria senha
+        return redirect()->route('register')->with('success', 'Usuário cadastrado com sucesso!');
     }
 
-    // Logout do usuário
-    public function logout()
+    public function logout(Request $request)
     {
         Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
         return redirect('/catalogo');
     }
 }

@@ -15,7 +15,9 @@ class CreatePedidoItensTable extends Migration
     {
         Schema::create('pedido_itens', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('pedido_id')->constrained('pedidos')->onDelete('cascade');
+            // A chave estrangeira para "pedidos" é criada em 2025_02_12_164702,
+            // depois que a tabela de pedidos existe.
+            $table->foreignId('pedido_id');
             $table->foreignId('produto_id')->constrained('produtos')->onDelete('cascade');
             $table->integer('quantidade');
             $table->decimal('preco_unitario', 10, 2);

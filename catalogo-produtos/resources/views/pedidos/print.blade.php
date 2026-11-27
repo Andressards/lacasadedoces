@@ -10,7 +10,7 @@
         <h2>Dados do Pedido</h2>
         <div class="pedido-info">
             <p><strong>Cliente:</strong> {{ $pedido->nome_cliente }}</p>
-            <p><strong>Status:</strong> {{ $pedido->status }}</p>
+            <p><strong>Status:</strong> {{ $pedido->status->label() }}</p>
             <p><strong>Data de registro:</strong> {{ \Carbon\Carbon::parse($pedido->created_at)->format('d/m/Y H:i') }}</p>
             <p><strong>Data de entrega:</strong> {{ \Carbon\Carbon::parse($pedido->data_entrega)->format('d/m/Y H:i') }}</p>
             <p><strong>Contato:</strong> {{ $pedido->numero_contato ?? '-' }}</p>

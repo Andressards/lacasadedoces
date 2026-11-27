@@ -6,6 +6,10 @@
         <h1>Finalizar Pedido</h1>
     </div>
 
+    @if(session('error'))
+        <div class="alert alert-danger">{{ session('error') }}</div>
+    @endif
+
     @if($errors->any())
         <div class="alert alert-danger">
             <strong>Erro ao validar o formulário:</strong>

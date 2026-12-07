@@ -12,4 +12,12 @@ return [
     // Antecedência mínima de um pedido, em horas
     'antecedencia_horas' => (int) env('LOJA_ANTECEDENCIA_HORAS', 3),
 
+    // Intervalo entre os horários oferecidos no checkout, em minutos
+    'intervalo_horarios' => (int) env('LOJA_INTERVALO_HORARIOS', 60),
+
+    // Dados exibidos no rodapé do catálogo (deixe vazio para ocultar)
+    'cidade' => env('LOJA_CIDADE', 'Aparecida de Goiânia - GO'),
+    'instagram' => env('LOJA_INSTAGRAM'),
+    'email' => env('LOJA_EMAIL'),
+
 ];

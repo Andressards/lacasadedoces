@@ -1,261 +1,170 @@
-@extends('layouts.checkout')
+@extends('layouts.loja')
+
+@section('titulo', 'Finalizar pedido')
+@section('classe_main', 'com-barra-fixa')
 
 @section('content')
-<div class="checkout-container">
-    <div class="checkout-header">
-        <h1>Finalizar Pedido</h1>
+@php
+    $tipoEntrega = old('tipo_entrega', 'retirada');
+    $passouDoHorario = now()->addHours($antecedencia)->format('H:i') > config('loja.hora_fechamento');
+    $dataEscolhida = old('data', ($passouDoHorario ? today()->addDay() : today())->toDateString());
+    $horarioEscolhido = old('horario');
+@endphp
+<div class="loja-container loja-main-estreita">
+    <div class="cardapio-topo">
+        <h1 class="pagina-titulo" style="margin: 0">Finalizar pedido</h1>
+        <ol class="etapas" aria-label="Etapas">
+            <li>1 · Carrinho</li>
+            <li aria-current="step">2 · Dados e entrega</li>
+            <li>3 · WhatsApp</li>
+        </ol>
     </div>
 
+    @if(session('success'))
+        <div class="alerta alerta-sucesso" role="status">{{ session('success') }}</div>
+    @endif
     @if(session('error'))
-        <div class="alert alert-danger">{{ session('error') }}</div>
+        <div class="alerta alerta-erro" role="alert">{{ session('error') }}</div>
+    @endif
+    @if($errors->any())
+        <div class="alerta alerta-erro" role="alert">
+            <strong>Confira os campos abaixo:</strong>
+            <ul>@foreach($errors->all() as $erro)<li>{{ $erro }}</li>@endforeach</ul>
+        </div>
     @endif
 
-    @if($errors->any())
-        <div class="alert alert-danger">
-            <strong>Erro ao validar o formulário:</strong>
-            <ul>
-                @foreach($errors->all() as $error)
-                    <li>{{ $error }}</li>
+    <div class="layout-duas-colunas">
+        <form id="form-checkout" action="{{ route('pedido.salvar') }}" method="POST" enctype="multipart/form-data" class="coluna-principal" data-checkout>
+            @csrf
+
+            <fieldset class="cartao-form">
+                <legend>Seus dados</legend>
+                <div class="grade-campos">
+                    <label class="campo @error('nome_cliente') campo-invalido @enderror">Nome
+                        <input type="text" name="nome_cliente" value="{{ old('nome_cliente') }}" autocomplete="name" placeholder="Como devemos te chamar" required>
+                        @error('nome_cliente')<span class="erro-campo">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="campo @error('telefone') campo-invalido @enderror">WhatsApp
+                        <input type="tel" name="telefone" value="{{ old('telefone') }}" autocomplete="tel" inputmode="tel" placeholder="(62) 90000-0000" maxlength="15" oninput="mascaraTelefone(this)" required>
+                        @error('telefone')<span class="erro-campo">{{ $message }}</span>@enderror
+                    </label>
+                </div>
+            </fieldset>
+
+            <fieldset class="cartao-form">
+                <legend>Como você quer receber?</legend>
+                <div class="escolha-entrega">
+                    <label class="cartao-radio">
+                        <input type="radio" name="tipo_entrega" value="retirada" @checked($tipoEntrega === 'retirada')>
+                        <span><strong>Retirar na loja</strong><small>Sem custo</small></span>
+                    </label>
+                    <label class="cartao-radio">
+                        <input type="radio" name="tipo_entrega" value="entrega" @checked($tipoEntrega === 'entrega')>
+                        <span><strong>Entrega</strong><small>Taxa a combinar pelo WhatsApp</small></span>
+                    </label>
+                </div>
+
+                <div id="endereco" class="grade-campos" @if($tipoEntrega !== 'entrega') hidden @endif>
+                    <label class="campo @error('cep') campo-invalido @enderror">CEP
+                        <input type="text" id="cep" name="cep" value="{{ old('cep') }}" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9">
+                        <span class="status-cep" id="status-cep" aria-live="polite">@error('cep'){{ $message }}@else Preenchemos rua e bairro pelo CEP.@enderror</span>
+                    </label>
+                    <label class="campo ocupa-2 @error('rua') campo-invalido @enderror">Rua
+                        <input type="text" id="rua" name="rua" value="{{ old('rua') }}" autocomplete="address-line1">
+                        @error('rua')<span class="erro-campo">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="campo @error('numero') campo-invalido @enderror">Número
+                        <input type="text" id="numero" name="numero" value="{{ old('numero') }}" maxlength="10">
+                        @error('numero')<span class="erro-campo">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="campo @error('bairro') campo-invalido @enderror">Bairro
+                        <input type="text" id="bairro" name="bairro" value="{{ old('bairro') }}">
+                        @error('bairro')<span class="erro-campo">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="campo"><span>Quadra <span class="opcional">(opcional)</span></span>
+                        <input type="text" name="quadra" value="{{ old('quadra') }}" maxlength="20">
+                    </label>
+                    <label class="campo"><span>Lote <span class="opcional">(opcional)</span></span>
+                        <input type="text" name="lote" value="{{ old('lote') }}" maxlength="20">
+                    </label>
+                </div>
+            </fieldset>
+
+            <fieldset class="cartao-form">
+                <legend>Dia e horário</legend>
+                <label class="campo @error('data_entrega') campo-invalido @enderror" style="max-width: 280px">Data
+                    <input type="date" id="data" name="data" value="{{ $dataEscolhida }}" min="{{ today()->toDateString() }}" required>
+                </label>
+                <div class="campo">
+                    <span id="rotulo-horario">Horário</span>
+                    <div class="horarios" role="radiogroup" aria-labelledby="rotulo-horario" data-horarios data-antecedencia="{{ $antecedencia }}">
+                        @foreach($horarios as $horario)
+                            <label class="pilula">
+                                <input type="radio" name="horario" value="{{ $horario }}" @checked($horarioEscolhido === $horario) required>
+                                <span>{{ $horario }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                    @error('data_entrega')<span class="erro-campo">{{ $message }}</span>@enderror
+                    <p class="ajuda">Horários com menos de {{ $antecedencia }} h de antecedência ficam indisponíveis.</p>
+                </div>
+            </fieldset>
+
+            <fieldset class="cartao-form">
+                <legend>Detalhes <span class="opcional texto-suave" style="font-weight: 400">(opcional)</span></legend>
+                <label class="campo">Observação
+                    <textarea name="observacao" rows="3" maxlength="2000" placeholder="Ex.: escrever “Feliz aniversário” no bolo">{{ old('observacao') }}</textarea>
+                </label>
+                <label class="envio-foto">
+                    <span class="envio-foto-icone">@include('partials.icone', ['nome' => 'foto', 'tamanho' => 22])</span>
+                    <span>
+                        <strong>Foto de inspiração</strong>
+                        <small id="nome-foto">Envie uma imagem do bolo que você imaginou (até 5 MB)</small>
+                    </span>
+                    <input type="file" id="foto_inspiracao" name="foto_inspiracao" accept="image/*" aria-describedby="nome-foto">
+                </label>
+                @error('foto_inspiracao')<p class="erro-opcao">{{ $message }}</p>@enderror
+            </fieldset>
+        </form>
+
+        <aside class="resumo-pedido" aria-label="Resumo do pedido">
+            <h2>Seu pedido</h2>
+            <ul class="resumo-itens">
+                @foreach($itensCarrinho as $chave => $item)
+                    <li class="resumo-item">
+                        <div class="resumo-item-foto">
+                            @if($url = imagem_produto($item['imagem'] ?? null))<img src="{{ $url }}" alt="">@endif
+                        </div>
+                        <div class="resumo-item-corpo">
+                            <div class="resumo-item-linha"><span>{{ $item['quantidade'] }}× {{ $item['nome'] }}</span><span>{{ real($item['preco_total']) }}</span></div>
+                            @if(!empty($item['resumo']))<p>@include('catalogo._resumo-item', ['item' => $item])</p>@endif
+                            @if(!empty($item['opcoes']))
+                                <a href="{{ route('carrinho.editarConfiguracao', ['id' => $chave, 'de' => 'checkout']) }}" style="font-size: 13px; font-weight: 500">Editar escolhas</a>
+                            @endif
+                        </div>
+                    </li>
                 @endforeach
             </ul>
-        </div>
-    @endif
-
-    <form action="{{ route('pedido.salvar') }}" method="POST" class="checkout-form" enctype="multipart/form-data">
-        @csrf
-
-        <!-- Seção de Dados do Cliente -->
-        <div class="form-section">
-            <h3>Dados do Cliente</h3>
-
-            <div class="form-group">
-                <label for="nome_cliente" class="form-label required-label">Nome do Cliente</label>
-                <input type="text" name="nome_cliente" id="nome_cliente" class="form-control @error('nome_cliente') is-invalid @enderror" value="{{ old('nome_cliente') }}" required>
-                @error('nome_cliente')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-            </div>
-
-            <div class="form-group">
-                <label for="telefone" class="form-label required-label">Telefone de Contato</label>
-                <input type="text" 
-                    name="telefone" 
-                    id="telefone" 
-                    class="form-control @error('telefone') is-invalid @enderror" 
-                    placeholder="(00) 00000-0000"
-                    value="{{ old('telefone') }}"
-                    oninput="mascaraTelefone(this)" 
-                    maxlength="15"
-                    required>
-                @error('telefone')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-            </div>
-
-            <div class="form-group">
-                <label for="observacao" class="form-label">Observação</label>
-                <textarea name="observacao" id="observacao" class="form-control" rows="3">{{ old('observacao') }}</textarea>
-            </div>
-        </div>
-
-        <!-- Seção de Entrega -->
-        <div class="form-section">
-            <h3>Informações de Entrega</h3>
-
-            <div class="form-group">
-                <label for="data_entrega" class="form-label required-label">Data de Entrega</label>
-                <input type="datetime-local" 
-                    name="data_entrega" 
-                    id="data_entrega"
-                    class="form-control @error('data_entrega') is-invalid @enderror" 
-                    value="{{ old('data_entrega') }}" 
-                    required 
-                    min="{{ date('Y-m-d\TH:i', strtotime('+3 hours')) }}">
-                @error('data_entrega')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-                <small class="form-text">Pedidos com mínimo de 3 horas de antecedência, até às 20h.</small>
-            </div>
-
-            <div class="form-group">
-                <label for="tipo_entrega" class="form-label required-label">Tipo de Entrega</label>
-                <select name="tipo_entrega" id="tipo_entrega" class="form-control @error('tipo_entrega') is-invalid @enderror" required>
-                    <option value="retirada" {{ old('tipo_entrega') == 'retirada' ? 'selected' : '' }}>Retirada</option>
-                    <option value="entrega" {{ old('tipo_entrega') == 'entrega' ? 'selected' : '' }}>Entrega</option>
-                </select>
-                @error('tipo_entrega')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-            </div>
-
-            <!-- Endereço (aparece apenas quando seleciona "Entrega") -->
-            <div id="endereco-container" style="display: none;">
-                <div class="form-group">
-                    <label for="rua" class="form-label required-label">Rua</label>
-                    <input type="text" name="rua" id="rua" class="form-control @error('rua') is-invalid @enderror" value="{{ old('rua') }}">
-                    @error('rua')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="numero" class="form-label required-label">Nº</label>
-                    <input type="text" name="numero" id="numero" class="form-control @error('numero') is-invalid @enderror" value="{{ old('numero') }}">
-                    @error('numero')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="quadra" class="form-label required-label">Quadra</label>
-                    <input type="number" name="quadra" id="quadra" class="form-control @error('quadra') is-invalid @enderror" value="{{ old('quadra') }}">
-                    @error('quadra')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="lote" class="form-label required-label">Lote</label>
-                    <input type="number" name="lote" id="lote" class="form-control @error('lote') is-invalid @enderror" value="{{ old('lote') }}">
-                    @error('lote')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="bairro" class="form-label required-label">Bairro</label>
-                    <input type="text" name="bairro" id="bairro" class="form-control @error('bairro') is-invalid @enderror" value="{{ old('bairro') }}">
-                    @error('bairro')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-
-                <div class="form-group">
-                    <label for="cep" class="form-label required-label">CEP</label>
-                    <input type="number" name="cep" id="cep" class="form-control @error('cep') is-invalid @enderror" value="{{ old('cep') }}">
-                    @error('cep')
-                        <div class="invalid-feedback">{{ $message }}</div>
-                    @enderror
-                </div>
-            </div>
-        </div>
-
-        <div class="form-group">
-            <label for="foto">Foto de Inspiração (opcional):</label>
-            <input type="file" name="foto_inspiracao" id="foto" accept="image/*">
-        </div>
-        
-        <!-- Seção de Itens do Pedido -->
-        <div class="pedido-itens-section">
-            <h3>Itens do Pedido</h3>
-
-            @if(empty($itensCarrinho))
-                <p class="text-muted">Seu carrinho está vazio.</p>
-            @else
-                <div class="table-responsive">
-                    <table class="table table-hover">
-                        <thead>
-                            <tr>
-                                <th>Produto</th>
-                                <th class="table-hide-mobile">Configurações</th>
-                                <th>Qtd</th>
-                                <th class="table-hide-mobile">Valor</th>
-                                <th>Ação</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach($itensCarrinho as $id => $item)
-                                <tr>
-                                    <td>
-                                        <strong>{{ $item['nome'] }}</strong>
-                                        @if(isset($item['opcoes']) && !empty($item['opcoes']))
-                                            <div style="font-size: 11px; color: #666; margin-top: 5px;">
-                                                @foreach($item['opcoes'] as $opcaoId => $configIds)
-                                                    @php
-                                                        $opcao = \App\Models\ProdutoOpcao::find($opcaoId);
-                                                        $configIds = is_array($configIds) ? $configIds : [$configIds];
-                                                    @endphp
-                                                    @if($opcao)
-                                                        <div><strong>{{ $opcao->nome }}:</strong></div>
-                                                        @foreach($configIds as $configId)
-                                                            @php
-                                                                $configuracao = \App\Models\ProdutoConfiguracao::find($configId);
-                                                            @endphp
-                                                            @if($configuracao)
-                                                                <div>- {{ $configuracao->valor }} (+R$ {{ number_format($configuracao->preco_adicional, 2, ',', '.') }})</div>
-                                                            @endif
-                                                        @endforeach
-                                                    @endif
-                                                @endforeach
-                                            </div>
-                                        @else
-                                            <div style="font-size: 11px; color: #999; margin-top: 5px;"><em>Sem configurações</em></div>
-                                        @endif
-                                    </td>
-                                    <td class="table-hide-mobile">
-                                        @if(isset($item['opcoes']) && !empty($item['opcoes']))
-                                            @foreach($item['opcoes'] as $opcaoId => $configIds)
-                                                @php
-                                                    $opcao = \App\Models\ProdutoOpcao::find($opcaoId);
-                                                    $configIds = is_array($configIds) ? $configIds : [$configIds];
-                                                @endphp
-                                                @if($opcao)
-                                                    <strong>{{ $opcao->nome }}:</strong><br>
-                                                    @foreach($configIds as $configId)
-                                                        @php
-                                                            $configuracao = \App\Models\ProdutoConfiguracao::find($configId);
-                                                        @endphp
-                                                        @if($configuracao)
-                                                            - {{ $configuracao->valor }} (+R$ {{ number_format($configuracao->preco_adicional, 2, ',', '.') }})<br>
-                                                        @endif
-                                                    @endforeach
-                                                @endif
-                                            @endforeach
-                                        @else
-                                            <em>Nenhuma configuração</em>
-                                        @endif
-                                    </td>
-                                    <td>{{ $item['quantidade'] }}</td>
-                                    <td class="table-hide-mobile">R$ {{ number_format($item['preco'] + ($item['preco_adicional'] ?? 0), 2, ',', '.') }}</td>
-                                    <td>
-                                        <a href="{{ route('carrinho.editarConfiguracao', $id) }}" class="btn btn-sm btn-checkout">Editar</a>
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            @endif
-        </div>
-
-        <!-- Botões de ação -->
-        <div class="btn-actions">
-            <a href="/carrinho" class="btn btn-checkout-secondary">Voltar ao Carrinho</a>
-            <button type="submit" class="btn btn-checkout">Confirmar Pedido</button>
-        </div>
-    </form>
+            <hr class="separador">
+            <dl class="resumo-lista">
+                <div><dt>Subtotal</dt><dd>{{ real($totalCarrinho) }}</dd></div>
+                <div><dt>Entrega</dt><dd data-taxa-entrega>{{ $tipoEntrega === 'entrega' ? 'A combinar' : 'Grátis (retirada)' }}</dd></div>
+            </dl>
+            <div class="linha-total"><span>Total</span><strong>{{ real($totalCarrinho) }}</strong></div>
+            <button type="submit" form="form-checkout" class="botao botao-primario botao-grande botao-bloco botao-enviar">
+                @include('partials.icone', ['nome' => 'whatsapp'])
+                Enviar pedido pelo WhatsApp
+            </button>
+            <p class="nota-centro">A loja confirma valores e disponibilidade pela conversa.</p>
+        </aside>
+    </div>
 </div>
 
-<script>
-    document.getElementById('tipo_entrega').addEventListener('change', function() {
-        let enderecoContainer = document.getElementById('endereco-container');
-        if (this.value === 'entrega') {
-            enderecoContainer.style.display = 'block';
-            document.getElementById('rua').setAttribute('required', 'true');
-            document.getElementById('bairro').setAttribute('required', 'true');
-            document.getElementById('numero').setAttribute('required', 'true');
-            document.getElementById('quadra').setAttribute('required', 'true');
-            document.getElementById('lote').setAttribute('required', 'true');
-            document.getElementById('cep').setAttribute('required', 'true');
-        } else {
-            enderecoContainer.style.display = 'none';
-            document.getElementById('rua').removeAttribute('required');
-            document.getElementById('bairro').removeAttribute('required');
-            document.getElementById('numero').removeAttribute('required');
-            document.getElementById('quadra').removeAttribute('required');
-            document.getElementById('lote').removeAttribute('required');
-            document.getElementById('cep').removeAttribute('required');
-        }
-    });
-</script>
+<div class="barra-fixa">
+    <div class="barra-fixa-total"><small>Total</small><strong>{{ real($totalCarrinho) }}</strong></div>
+    <button type="submit" form="form-checkout" class="botao botao-primario">
+        @include('partials.icone', ['nome' => 'whatsapp'])
+        Enviar pedido
+    </button>
+</div>
 @endsection

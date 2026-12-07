@@ -44,6 +44,7 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/produtos/{produtoId}/configuracoes/{opcaoId}', [ProdutoConfiguracaoController::class, 'destroy'])->name('produtos.configuracoes.destroy');
 
     // Pedidos
+    Route::patch('/pedidos/{id}/iniciar', [PedidoController::class, 'iniciar'])->name('pedidos.iniciar');
     Route::patch('/pedidos/{id}/cancelar', [PedidoController::class, 'cancelar'])->name('pedidos.cancelar');
     Route::patch('/pedidos/{id}/finalizar', [PedidoController::class, 'finalizar'])->name('pedidos.finalizar');
     Route::patch('/pedidos/{id}/ativar', [PedidoController::class, 'ativar'])->name('pedidos.ativar');

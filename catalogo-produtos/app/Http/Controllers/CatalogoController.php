@@ -18,16 +18,24 @@ class CatalogoController extends Controller
 
     public function index(Request $request)
     {
-        $search = $request->input('search');
+        $search = trim((string) $request->input('search'));
+        $categoriaAtual = $request->integer('categoria') ?: null;
 
-        $categorias = Categoria::where('ativo', true)->with(['produtos' => function ($query) use ($search) {
-            $query->where('ativo', true);
-            if ($search) {
-                $query->where('nome', 'like', "%{$search}%");
-            }
-        }])->get();
+        // Categorias com pelo menos um produto disponível, para os filtros
+        $categoriasMenu = Categoria::where('ativo', true)
+            ->whereHas('produtos', fn ($q) => $q->where('ativo', true))
+            ->orderBy('nome')
+            ->get(['id', 'nome']);
 
-        return view('catalogo.index', compact('categorias', 'search'));
+        $produtos = Produtos::disponiveis()
+            ->with('categoria')
+            ->withCount(['opcoes as opcoes_count' => fn ($q) => $q->where('ativo', true)->where('tipo', '!=', 'quantidade_fixa')])
+            ->when($search !== '', fn ($q) => $q->where('nome', 'like', "%{$search}%"))
+            ->when($categoriaAtual, fn ($q) => $q->where('categoria_id', $categoriaAtual))
+            ->orderBy('nome')
+            ->get();
+
+        return view('catalogo.index', compact('produtos', 'categoriasMenu', 'categoriaAtual', 'search'));
     }
 
     public function show($id)
@@ -150,7 +158,9 @@ class CatalogoController extends Controller
         $itens[$chave] = $this->carrinho->montarItem($produto, $quantidade, $processado);
         $this->carrinho->salvar($itens);
 
-        return redirect()->route('pedido.formulario')->with('success', 'Configuração do item atualizada!');
+        $destino = $request->input('de') === 'checkout' ? 'pedido.formulario' : 'catalogo.carrinho';
+
+        return redirect()->route($destino)->with('success', 'Escolhas do item atualizadas!');
     }
 
     /** Produto disponível com apenas as opções e valores ativos. Inativo = 404. */

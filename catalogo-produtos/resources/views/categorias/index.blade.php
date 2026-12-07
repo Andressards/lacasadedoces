@@ -1,4 +1,4 @@
-@extends('layouts.main')
+@extends('layouts.painel')
 
 @section('content')
     <div class="list-container">
@@ -34,8 +34,9 @@
                             <form action="{{ route('categorias.toggleStatus', $categoria->id) }}" method="POST" class="d-inline">
                                 @csrf
                                 @method('PATCH')
-                                <button type="submit" class="btn btn-{{ $categoria->ativo ? 'success' : 'danger' }}">
-                                    {{ $categoria->ativo ? 'Ativo' : 'Inativo' }}
+                                <button type="submit" class="interruptor" role="switch" aria-checked="{{ $categoria->ativo ? 'true' : 'false' }}" aria-label="Mostrar a categoria {{ $categoria->nome }} no catálogo">
+                                    <span class="interruptor-trilho" aria-hidden="true"></span>
+                                    {{ $categoria->ativo ? 'Visível' : 'Oculta' }}
                                 </button>
                             </form>
                         </td>

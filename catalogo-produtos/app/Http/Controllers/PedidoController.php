@@ -48,11 +48,20 @@ class PedidoController extends Controller
             session()->now('error', $aviso);
         }
 
-        return view('pedidos.finalizar', compact('itensCarrinho'));
+        $totalCarrinho = $this->carrinho->total($itensCarrinho);
+        $horarios = $this->horariosDisponiveis();
+        $antecedencia = config('loja.antecedencia_horas');
+
+        return view('pedidos.finalizar', compact('itensCarrinho', 'totalCarrinho', 'horarios', 'antecedencia'));
     }
 
     public function salvarPedido(Request $request)
     {
+        // O checkout envia dia e horário separados (horários em botões)
+        if (! $request->filled('data_entrega') && $request->filled(['data', 'horario'])) {
+            $request->merge(['data_entrega' => $request->input('data').' '.$request->input('horario')]);
+        }
+
         $request->validate([
             'nome_cliente' => 'required|string|max:255',
             'telefone' => 'required|string|max:20',
@@ -116,12 +125,40 @@ class PedidoController extends Controller
 
     public function gerenciar(Request $request)
     {
-        $pedidos = $this->buscar($request)
+        $periodos = ['todos' => 'Todos em aberto', 'hoje' => 'Hoje', 'amanha' => 'Amanhã', 'semana' => 'Próximos 7 dias'];
+        $periodo = array_key_exists($request->input('periodo'), $periodos) ? $request->input('periodo') : 'todos';
+
+        $comItens = fn ($q) => $q->with('itens.produto', 'itens.configuracoes.produtoConfiguracao');
+
+        $emAberto = $this->buscar($request)
+            ->tap($comItens)
             ->whereIn('status', StatusPedido::emAberto())
+            ->when($periodo === 'hoje', fn ($q) => $q->whereDate('data_entrega', today()))
+            ->when($periodo === 'amanha', fn ($q) => $q->whereDate('data_entrega', today()->addDay()))
+            ->when($periodo === 'semana', fn ($q) => $q->whereBetween('data_entrega', [today(), today()->addDays(7)->endOfDay()]))
             ->orderBy('data_entrega')
             ->get();
 
-        return view('pedidos.gerenciar', compact('pedidos'));
+        $colunas = [
+            'pendente' => $emAberto->where('status', StatusPedido::Pendente),
+            'andamento' => $emAberto->where('status', StatusPedido::EmAndamento),
+            'finalizados' => $this->buscar($request)
+                ->tap($comItens)
+                ->where('status', StatusPedido::Finalizado)
+                ->whereDate('updated_at', today())
+                ->orderByDesc('updated_at')
+                ->get(),
+        ];
+
+        return view('pedidos.gerenciar', compact('colunas', 'periodos', 'periodo'));
+    }
+
+    public function iniciar($id)
+    {
+        $this->mudarStatus($id, StatusPedido::EmAndamento);
+
+        return redirect()->route('pedidos.gerenciar', request()->only('periodo', 'search'))
+            ->with('msg', 'Pedido em preparo.');
     }
 
     public function historico(Request $request)
@@ -399,6 +436,21 @@ class PedidoController extends Controller
         }
 
         return $request->only(['rua', 'bairro', 'numero', 'quadra', 'lote', 'cep']);
+    }
+
+    /** Horários oferecidos no checkout, entre a abertura e o fechamento da loja. */
+    private function horariosDisponiveis(): array
+    {
+        $inicio = Carbon::createFromFormat('H:i', config('loja.hora_abertura'));
+        $fim = Carbon::createFromFormat('H:i', config('loja.hora_fechamento'));
+        $intervalo = max(15, (int) config('loja.intervalo_horarios'));
+
+        $horarios = [];
+        for ($hora = $inicio->copy(); $hora->lte($fim); $hora->addMinutes($intervalo)) {
+            $horarios[] = $hora->format('H:i');
+        }
+
+        return $horarios;
     }
 
     /** Antecedência mínima e horário de funcionamento definidos em config/loja.php. */

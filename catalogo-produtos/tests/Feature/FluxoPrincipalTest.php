@@ -21,12 +21,7 @@ class FluxoPrincipalTest extends TestCase
     {
         Storage::fake('public');
 
-        // cadastro + login
-        $this->post('/register', [
-            'name' => 'Teste', 'email' => 'teste@example.test',
-            'password' => 'senha-teste-123', 'password_confirmation' => 'senha-teste-123',
-        ])->assertRedirect();
-        $this->assertAuthenticated();
+        $this->actingAs(User::factory()->create());
 
         // categoria
         $this->post('/categorias', ['nome' => 'Bolos'])->assertRedirect();

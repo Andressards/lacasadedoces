@@ -14,9 +14,6 @@
             </form>
         </div>
 
-        @if(session('msg'))
-            <p class="alert alert-success">{{ session('msg') }}</p>
-        @endif
 
         <table class="table table-striped">
             <thead>
@@ -38,10 +35,13 @@
                         <td>{{ $produto->categoria->nome ?? 'Sem Categoria' }}</td>
                         <td>
                             <!-- Botão para alternar o status -->
-                            <a href="{{ route('produtos.toggleStatus', $produto->id) }}" 
-                               class="btn btn-{{ $produto->ativo ? 'success' : 'danger' }}">
-                                {{ $produto->ativo ? 'Ativo' : 'Inativo' }}
-                            </a>
+                            <form action="{{ route('produtos.toggleStatus', $produto->id) }}" method="POST" class="d-inline">
+                                @csrf
+                                @method('PATCH')
+                                <button type="submit" class="btn btn-{{ $produto->ativo ? 'success' : 'danger' }}">
+                                    {{ $produto->ativo ? 'Ativo' : 'Inativo' }}
+                                </button>
+                            </form>
                         </td>
                         <td>
                             <a href="{{ route('produtos.edit', $produto->id) }}" class="btn btn-warning">Editar</a>

@@ -23,7 +23,14 @@ class ProdutoConfiguracao extends Model
 
     protected $casts = [
         'preco_adicional' => 'decimal:2',
+        'ativo' => 'boolean',
     ];
+
+    /** Indica se algum pedido já registrou este valor. */
+    public function usadaEmPedidos(): bool
+    {
+        return PedidoItemConfiguracao::where('produto_configuracao_id', $this->id)->exists();
+    }
 
     public function produtoOpcao()
     {

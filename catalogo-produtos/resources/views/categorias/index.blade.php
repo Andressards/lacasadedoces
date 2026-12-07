@@ -14,9 +14,6 @@
             </form>
         </div>
 
-        @if(session('msg'))
-            <p class="alert alert-success">{{ session('msg') }}</p>
-        @endif
 
         <table class="table table-striped">
             <thead>
@@ -34,10 +31,13 @@
                         <td>{{ $categoria->nome }}</td>
 
                         <td>
-                            <a href="{{ route('categorias.toggleStatus', $categoria->id) }}" 
-                               class="btn btn-{{ $categoria->ativo ? 'success' : 'danger' }}">
-                                {{ $categoria->ativo ? 'Ativo' : 'Inativo' }}
-                            </a>
+                            <form action="{{ route('categorias.toggleStatus', $categoria->id) }}" method="POST" class="d-inline">
+                                @csrf
+                                @method('PATCH')
+                                <button type="submit" class="btn btn-{{ $categoria->ativo ? 'success' : 'danger' }}">
+                                    {{ $categoria->ativo ? 'Ativo' : 'Inativo' }}
+                                </button>
+                            </form>
                         </td>
 
                         <td>

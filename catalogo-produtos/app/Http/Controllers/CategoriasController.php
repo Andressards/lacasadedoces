@@ -48,12 +48,10 @@ class CategoriasController extends Controller
 
     public function index(Request $request)
     {
-        $categorias = Categoria::all();
-
         $search = $request->input('search');
-
-        // Busca os produtos pelo nome se houver um termo de pesquisa
-        $categorias = Categoria::where('nome', 'like', "%{$search}%")->get();
+        $categorias = Categoria::when($search, fn ($q) => $q->where('nome', 'like', "%{$search}%"))
+            ->orderBy('nome')
+            ->get();
 
         return view('categorias.index', compact('categorias'));
     }

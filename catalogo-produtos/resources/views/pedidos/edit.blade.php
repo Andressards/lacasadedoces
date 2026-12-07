@@ -16,7 +16,7 @@
 
         <div class="mb-3">
             <label for="data_entrega" class="form-label">Data de Entrega</label>
-            <input type="datetime-local" name="data_entrega" id="data_entrega" class="form-control" value="{{ $pedido->data_entrega }}" required>
+            <input type="datetime-local" name="data_entrega" id="data_entrega" class="form-control" value="{{ $pedido->data_entrega?->format('Y-m-d\TH:i') }}" required>
         </div>  
 
         <div class="mb-3">

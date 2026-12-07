@@ -8,9 +8,6 @@
         <p>Aqui você pode gerenciar as opções personalizáveis de cada produto.</p>
     </div>
 
-    @if(session('success'))
-        <div class="alert alert-success">{{ session('success') }}</div>
-    @endif
 
     @foreach($produtos as $produto)
         <div class="card mb-4">

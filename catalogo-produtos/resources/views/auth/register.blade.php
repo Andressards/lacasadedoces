@@ -2,7 +2,8 @@
 
 @section('content')
 <div class="container">
-    <h2>Cadastro</h2>
+    <h2>Novo usuário do painel</h2>
+    <p class="text-muted">O usuário criado aqui terá acesso completo ao painel.</p>
     <form method="POST" action="{{ route('register.submit') }}">
         @csrf
         <div class="mb-3">
@@ -23,7 +24,5 @@
         </div>
         <button type="submit" class="btn btn-primary">Cadastrar</button>
     </form>
-
-    <p class="mt-3">Já tem uma conta? <a href="{{ route('login') }}">Faça login</a></p>
 </div>
 @endsection

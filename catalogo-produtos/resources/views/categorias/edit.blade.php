@@ -6,9 +6,6 @@
             <h1 class="titulo-form" id="titulo-form-membro">Editar Categorias</h1>
         </div>
 
-        @if(session('msg'))
-            <p class="alert alert-success">{{ session('msg') }}</p>
-        @endif
 
         <div class="form">
             <form action="{{ route('categorias.update', $categoria->id) }}" method="POST">

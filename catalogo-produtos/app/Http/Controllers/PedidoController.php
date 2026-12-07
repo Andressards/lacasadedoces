@@ -2,25 +2,50 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\StatusPedido;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
 use App\Models\PedidoItemConfiguracao;
-use App\Models\ProdutoConfiguracao;
-use App\Models\ItemCarrinho;
 use App\Models\Produtos;
-use Illuminate\Http\Request;
+use App\Services\Carrinho;
+use App\Services\OpcoesProduto;
+use Closure;
 use Cloudinary\Cloudinary;
-
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class PedidoController extends Controller
 {
+    private const REGRA_FOTO = 'nullable|image|max:5120';
+
+    private const REGRA_CEP = 'regex:/^\d{5}-?\d{3}$/';
+
+    public function __construct(
+        private Carrinho $carrinho,
+        private OpcoesProduto $opcoesProduto,
+    ) {
+    }
+
+    // ---------------------------------------------------------------------
+    // Checkout do cliente
+    // ---------------------------------------------------------------------
+
     public function formularioPedido()
     {
-        // Pegando itens do carrinho da sessão
-        $itensCarrinho = session('carrinho', []);
+        $resultado = $this->carrinho->recalcular();
+        $itensCarrinho = $resultado['itens'];
 
         if (empty($itensCarrinho)) {
-            return redirect()->route('catalogo.carrinho')->with('error', 'Seu carrinho está vazio.');
+            return redirect()->route('catalogo.carrinho')
+                ->with('error', Carrinho::mensagemRemovidos($resultado['removidos']) ?? 'Seu carrinho está vazio.');
+        }
+
+        if ($aviso = Carrinho::mensagemRemovidos($resultado['removidos'])) {
+            session()->now('error', $aviso);
         }
 
         return view('pedidos.finalizar', compact('itensCarrinho'));
@@ -30,269 +55,121 @@ class PedidoController extends Controller
     {
         $request->validate([
             'nome_cliente' => 'required|string|max:255',
-            'telefone' => 'required|string|max:15',
+            'telefone' => 'required|string|max:20',
             'tipo_entrega' => 'required|in:entrega,retirada',
-            'data_entrega' => [
-                'required',
-                'date',
-                function ($attribute, $value, $fail) {
-                    $timestamp = strtotime($value);
-                    $minTime = strtotime('+3 hours'); // Hora atual + 3 horas
-                    $hora = date('H:i', $timestamp);
-
-                    if ($timestamp < $minTime || $hora > '20:00') {
-                        $fail('Pedidos com mínimo de 3 horas de antecedência, até às 20h.');
-                    }
-                },
-            ],
+            'data_entrega' => ['required', 'date', $this->regraHorarioDeEntrega()],
+            'observacao' => 'nullable|string|max:2000',
+            'foto_inspiracao' => self::REGRA_FOTO,
+            ...$this->regrasEndereco($request, obrigatorio: true),
         ]);
 
-        if ($request->tipo_entrega === 'entrega') {
-            $request->validate([
-                'rua' => 'required|string|max:255',
-                'bairro' => 'required|string|max:255',
-                'numero' => 'required|string|max:10',
-                'cep' => 'required|numeric',
-            ]);
+        // Preços e disponibilidade sempre conferidos no banco, nunca na sessão
+        $resultado = $this->carrinho->recalcular();
+        if ($resultado['removidos']) {
+            return redirect()->route('catalogo.carrinho')->with('error', Carrinho::mensagemRemovidos($resultado['removidos']));
         }
-
-        // Obtém os itens do carrinho na sessão
-        $itensCarrinho = session('carrinho', []);
-
-        if (empty($itensCarrinho)) {
+        if (empty($resultado['itens'])) {
             return redirect()->route('catalogo.carrinho')->with('error', 'Seu carrinho está vazio.');
         }
 
-        // Calcular o total do pedido
-        $totalPedido = collect($itensCarrinho)->sum(function ($item) {
-            $precoUnitario = $item['preco'] + ($item['preco_adicional'] ?? 0);
-            return $item['quantidade'] * $precoUnitario;
-        });
+        $foto = $this->enviarFoto($request->file('foto_inspiracao'));
 
-        // Mapeia os itens para formato correto
-        $itensPedido = collect($itensCarrinho)->map(function ($item) {
-            $precoUnitario = $item['preco'] + ($item['preco_adicional'] ?? 0);
-            $configuracoes = [];
-            
-            if (isset($item['opcoes']) && !empty($item['opcoes'])) {
-                foreach ($item['opcoes'] as $opcaoId => $configIds) {
-                    $configIds = is_array($configIds) ? $configIds : [$configIds];
-                    foreach ($configIds as $configId) {
-                        $configuracao = \App\Models\ProdutoConfiguracao::find($configId);
-                        if ($configuracao) {
-                            $configuracoes[] = [
-                                'opcao' => $configuracao->produtoOpcao->nome,
-                                'configuracao' => $configuracao->valor,
-                                'preco_adicional' => $configuracao->preco_adicional
-                            ];
-                        }
-                    }
+        try {
+            $pedido = DB::transaction(function () use ($request, $resultado, $foto) {
+                $pedido = Pedido::create([
+                    'nome_cliente' => $request->nome_cliente,
+                    'numero_contato' => $request->telefone,
+                    'tipo_entrega' => $request->tipo_entrega,
+                    'data_entrega' => $request->data_entrega,
+                    'observacao' => $request->observacao,
+                    ...$this->dadosEndereco($request),
+                    'status' => StatusPedido::Pendente,
+                    'foto_inspiracao' => $foto['url'] ?? null,
+                    'itens_pedido' => [],
+                ]);
+
+                foreach ($resultado['itens'] as $item) {
+                    $produto = Produtos::findOrFail($item['id']);
+                    $processado = $this->opcoesProduto->processar($produto, $item['opcoes'] ?? []);
+                    $this->gravarItem($pedido, $produto, (int) $item['quantidade'], $processado);
                 }
-            }
-            
-            return [
-                'produto' => $item['nome'],
-                'quantidade' => $item['quantidade'],
-                'preco_unitario' => $precoUnitario,
-                'configuracoes' => $configuracoes
-            ];
-        })->toArray();
-            
-        // CLOUDINARY
-        $fotoUrl = null;
-        if ($request->hasFile('foto_inspiracao')) {
-            $upload = app(Cloudinary::class)->uploadApi()->upload($request->file('foto_inspiracao')->getRealPath(), [
-                'folder' => 'bolos_inspiracao',
-                'transformation' => [
-                    'quality' => 'auto',
-                    'fetch_format' => 'auto'
-                ]
-            ]);
-            $fotoUrl = $upload['secure_url'];
-        }
-    
-        // Criar pedido
-        $pedido = Pedido::create([
-            'nome_cliente' => $request->nome_cliente,
-            'tipo_entrega' => $request->tipo_entrega,
-            'data_entrega' => $request->data_entrega,
-            'observacao' => $request->observacao,
-            'rua' => $request->rua,
-            'bairro' => $request->bairro,
-            'numero' => $request->numero,
-            'quadra' => $request->quadra,
-            'lote' => $request->lote,
-            'numero_contato' => $request->telefone,
-            'itens_pedido' => $itensPedido,
-            'status' => 'pendente',
-            'foto_inspiracao' => $fotoUrl,
-        ]);
 
-        // Criar os itens do pedido na tabela pedido_itens
-        foreach ($itensCarrinho as $item) {
-            $precoUnitario = $item['preco'] + ($item['preco_adicional'] ?? 0);
-            
-            $pedidoItem = PedidoItem::create([
-                'pedido_id' => $pedido->id,
-                'produto_id' => $item['id'],
-                'quantidade' => $item['quantidade'],
-                'preco_unitario' => $precoUnitario,
-            ]);
-            
-            // Criar configurações do item se existirem
-            if (isset($item['opcoes']) && !empty($item['opcoes'])) {
-                foreach ($item['opcoes'] as $opcaoId => $configIds) {
-                    $configIds = is_array($configIds) ? $configIds : [$configIds];
-                    foreach ($configIds as $configId) {
-                        $configuracao = \App\Models\ProdutoConfiguracao::find($configId);
-                        if ($configuracao) {
-                            PedidoItemConfiguracao::create([
-                                'pedido_item_id' => $pedidoItem->id,
-                                'produto_opcao_id' => $configuracao->produto_opcao_id,
-                                'produto_configuracao_id' => $configId,
-                            ]);
-                        }
-                    }
-                }
-            }
+                $pedido->recalcularResumo();
+
+                return $pedido;
+            });
+        } catch (Throwable $e) {
+            $this->removerFoto($foto);
+            throw $e;
         }
 
-        // Limpar o carrinho da sessão após finalizar pedido
-        session()->forget('carrinho');
+        $this->carrinho->limpar();
 
-        // Montar mensagem para WhatsApp
-        $numeroWhatsApp = '5562993847722';
+        $numero = preg_replace('/\D/', '', (string) config('loja.whatsapp'));
 
-        $mensagem = "Olá, gostaria de fazer um pedido!\n"
-            . "\nCliente: {$pedido->nome_cliente}\n"
-            . "Número para contato: {$pedido->numero_contato}\n"
-            . "Data de Entrega: {$pedido->data_entrega}\n"
-            . "Tipo de Entrega: " . ucfirst($pedido->tipo_entrega) . "\n"
-            . "Total: R$ " . number_format($totalPedido, 2, ',', '.') . "\n"
-            . "Foto de Inspiração: " . ($pedido->foto_inspiracao ?? 'Não fornecida') . "\n"
-            . "Itens do Pedido:\n";
-
-        foreach ($itensPedido as $item) {
-            $mensagem .= "- {$item['produto']} (x{$item['quantidade']}) - R$ " . number_format($item['preco_unitario'], 2, ',', '.') . "\n";
-            
-            if (!empty($item['configuracoes'])) {
-                // Group configurations by option
-                $configuracoesPorOpcao = [];
-                foreach ($item['configuracoes'] as $config) {
-                    $opcaoNome = $config['opcao'];
-                    if (!isset($configuracoesPorOpcao[$opcaoNome])) {
-                        $configuracoesPorOpcao[$opcaoNome] = [];
-                    }
-                    $configuracoesPorOpcao[$opcaoNome][] = $config;
-                }
-                
-                foreach ($configuracoesPorOpcao as $opcaoNome => $configs) {
-                    $mensagem .= "  └ {$opcaoNome}: ";
-                    $configuracaoTexts = [];
-                    foreach ($configs as $config) {
-                        $text = $config['configuracao'];
-                        if ($config['preco_adicional'] > 0) {
-                            $text .= " (+R$ " . number_format($config['preco_adicional'], 2, ',', '.') . ")";
-                        }
-                        $configuracaoTexts[] = $text;
-                    }
-                    $mensagem .= implode(', ', $configuracaoTexts) . "\n";
-                }
-            }
-        }
-
-        if (!empty($pedido->observacao)) {
-            $mensagem .= "\nObservação: {$pedido->observacao}\n";
-        }
-
-        // Adicionar endereço se for entrega
-        if ($pedido->tipo_entrega === 'entrega') {
-            $mensagem .= "\nEndereço de Entrega:\n";
-            $mensagem .= "{$pedido->rua}, Nº {$pedido->numero}, Bairro {$pedido->bairro}\n";
-            if ($pedido->quadra) $mensagem .= "Quadra: {$pedido->quadra} ";
-            if ($pedido->lote) $mensagem .= "Lote: {$pedido->lote} ";
-            if ($pedido->cep) $mensagem .= "\nCEP: {$pedido->cep}";
-            $mensagem .= "\n Valor da Entrega: a combinar\n";
-            $mensagem .= "\n Aguardo a confirmação! Obrigado(a).";
-        }
-
-        $mensagem = mb_convert_encoding($mensagem, 'UTF-8', 'auto');
-        $linkWhatsApp = "https://wa.me/{$numeroWhatsApp}?text=" . rawurlencode($mensagem);
-
-
-        return redirect()->away($linkWhatsApp);
+        return redirect()->away("https://wa.me/{$numero}?text=".rawurlencode($this->mensagemWhatsApp($pedido)));
     }
 
+    // ---------------------------------------------------------------------
+    // Painel: listagens e status
+    // ---------------------------------------------------------------------
+
+    public function gerenciar(Request $request)
+    {
+        $pedidos = $this->buscar($request)
+            ->whereIn('status', StatusPedido::emAberto())
+            ->orderBy('data_entrega')
+            ->get();
+
+        return view('pedidos.gerenciar', compact('pedidos'));
+    }
+
+    public function historico(Request $request)
+    {
+        $pedidos = $this->buscar($request)
+            ->whereNotIn('status', StatusPedido::emAberto())
+            ->orderByDesc('data_entrega')
+            ->get();
+
+        return view('pedidos.historico', compact('pedidos'));
+    }
 
     public function cancelar($id)
     {
-        $pedido = Pedido::findOrFail($id);
-        $pedido->status = 'Cancelado'; // Define o status como Cancelado
-        $pedido->save();
+        $this->mudarStatus($id, StatusPedido::Cancelado);
 
         return redirect()->route('pedidos.gerenciar')->with('msg', 'Pedido cancelado com sucesso!');
     }
 
     public function finalizar($id)
     {
-        $pedido = Pedido::findOrFail($id);
-        $pedido->status = 'Finalizado'; // Define o status como Finalizado
-        $pedido->save();
+        $this->mudarStatus($id, StatusPedido::Finalizado);
 
-        return redirect()->route('pedidos.gerenciar')->with('msg', 'Pedido cancelado com sucesso!');
+        return redirect()->route('pedidos.gerenciar')->with('msg', 'Pedido finalizado com sucesso!');
     }
 
     public function ativar($id)
     {
-        $pedido = Pedido::findOrFail($id);
-        $pedido->status = 'pendente'; // Define o status como Cancelado
-        $pedido->save();
+        $this->mudarStatus($id, StatusPedido::Pendente);
 
         return redirect()->route('pedidos.historico')->with('msg', 'Pedido ativado com sucesso!');
     }
 
-    // Método para gerenciar pedidos
-    public function gerenciar()
-    {
-        // Buscar pedidos com status 'pendente' ou 'em andamento'
-        $pedidos = Pedido::whereIn('status', ['pendente', 'em andamento'])->get();
-        
-        // Retornar a view com a lista de pedidos
-        return view('pedidos.gerenciar', compact('pedidos'));
-    }
-
-    public function editar($id)
-    {
-        // Busca o pedido pelo ID com seus itens, configurações e produtos relacionados
-        $pedido = Pedido::with('itens.produto', 'itens.configuracoes.produtoConfiguracao')->findOrFail($id);
-        
-        // Busca todos os produtos disponíveis para o dropdown de edição
-        $produtos = Produtos::where('ativo', true)->with('opcoes.configuracoes')->get();
-
-        // Retorna a view de edição com os dados do pedido
-        return view('pedidos.edit', compact('pedido', 'produtos'));
-    }
-
     public function imprimir($id)
     {
-        $pedido = Pedido::with('itens.produto', 'itens.configuracoes.produtoConfiguracao')->findOrFail($id);
+        $pedido = Pedido::with('itens.produto', 'itens.configuracoes.produtoConfiguracao.produtoOpcao')->findOrFail($id);
 
         return view('pedidos.print', compact('pedido'));
     }
 
-    // Método para visualizar histórico de pedidos
-    public function historico()
-    {
-        // Buscar pedidos com status 'pendente' ou 'em andamento'
-        $pedidos = Pedido::whereNotIn('status', ['pendente', 'em andamento'])->get();
-        
-        // Retornar a view com a lista de pedidos
-        return view('pedidos.historico', compact('pedidos'));
-    }
+    // ---------------------------------------------------------------------
+    // Painel: pedido manual
+    // ---------------------------------------------------------------------
 
-    public function criarPedido()
+    public function formularioCriar()
     {
-        $produtos = ProdutosController::all(); // Busca todos os produtos do banco
+        $produtos = Produtos::where('ativo', true)->orderBy('nome')->get();
+
         return view('pedidos.create', compact('produtos'));
     }
 
@@ -302,174 +179,324 @@ class PedidoController extends Controller
             'nome_cliente' => 'required|string|max:255',
             'data_entrega' => 'required|date|after:now',
             'numero_contato' => 'nullable|string|max:20',
+            'observacao' => 'nullable|string|max:2000',
+            'tipo_entrega' => 'required|in:entrega,retirada',
+            'foto_inspiracao' => self::REGRA_FOTO,
             'itens' => 'required|array|min:1',
             'itens.*.produto_id' => 'required|exists:produtos,id',
             'itens.*.quantidade' => 'required|integer|min:1',
+            ...$this->regrasEndereco($request, obrigatorio: false),
         ]);
 
-        // CLOUDINARY
-        $fotoUrl = null;
-        if ($request->hasFile('foto_inspiracao')) {
-            $upload = app(Cloudinary::class)->uploadApi()->upload($request->file('foto_inspiracao')->getRealPath(), [
-                'folder' => 'bolos_inspiracao',
-                'transformation' => [
-                    'quality' => 'auto',
-                    'fetch_format' => 'auto'
-                ]
-            ]);
-            $fotoUrl = $upload['secure_url'];
+        $foto = $this->enviarFoto($request->file('foto_inspiracao'));
+
+        try {
+            $pedido = DB::transaction(function () use ($request, $foto) {
+                $pedido = Pedido::create([
+                    'nome_cliente' => $request->nome_cliente,
+                    'numero_contato' => $request->numero_contato,
+                    'tipo_entrega' => $request->tipo_entrega,
+                    'data_entrega' => $request->data_entrega,
+                    'observacao' => $request->observacao,
+                    ...$this->dadosEndereco($request),
+                    'status' => StatusPedido::Pendente,
+                    'foto_inspiracao' => $foto['url'] ?? null,
+                    'itens_pedido' => [],
+                ]);
+
+                foreach ($request->itens as $item) {
+                    $produto = Produtos::findOrFail($item['produto_id']);
+                    $this->gravarItem($pedido, $produto, (int) $item['quantidade'], ['preco_adicional' => 0, 'configuracoes' => []]);
+                }
+
+                $pedido->recalcularResumo();
+
+                return $pedido;
+            });
+        } catch (Throwable $e) {
+            $this->removerFoto($foto);
+            throw $e;
         }
 
-        // Preparar os itens do pedido para o campo JSON
-        $itensPedido = collect($request->itens)->map(function ($item) {
-            $produto = Produtos::find($item['produto_id']);
-            return [
-                'produto_id' => $item['produto_id'],
-                'nome' => $produto->nome,
-                'quantidade' => $item['quantidade'],
-                'preco_unitario' => $produto->preco,
-                'preco_total' => $produto->preco * $item['quantidade'],
-            ];
-        })->toArray();
-
-        $pedido = Pedido::create([
-            'nome_cliente' => $request->nome_cliente,
-            'data_entrega' => $request->data_entrega,
-            'numero_contato' => $request->numero_contato,
-            'observacao' => $request->observacao ?? null,
-            'foto_inspiracao' => $fotoUrl,
-            'itens_pedido' => $itensPedido,
-            'status' => 'pendente',
-        ]);
-
-        foreach ($request->itens as $item) {
-            $produto = Produtos::find($item['produto_id']);
-            PedidoItem::create([
-                'pedido_id' => $pedido->id,
-                'produto_id' => $item['produto_id'],
-                'quantidade' => $item['quantidade'],
-                'preco_unitario' => $produto->preco,
-            ]);
+        // Produtos com opções (sabor, recheio...) são configurados na tela de edição
+        $temOpcoes = $pedido->itens()->whereHas('produto.opcoes', fn ($q) => $q->where('ativo', true))->exists();
+        if ($temOpcoes) {
+            return redirect()->route('pedidos.edit', $pedido->id)
+                ->with('success', 'Pedido criado. Escolha agora as opções dos produtos e clique em Atualizar.');
         }
 
         return redirect()->route('pedidos.gerenciar')->with('success', 'Pedido criado com sucesso!');
     }
 
-    public function formularioCriar()
+    // ---------------------------------------------------------------------
+    // Painel: edição de pedido
+    // ---------------------------------------------------------------------
+
+    public function editar($id)
     {
-        $produtos = Produtos::where('ativo', true)->get();
-        return view('pedidos.create', compact('produtos'));
+        $pedido = Pedido::with('itens.produto', 'itens.configuracoes.produtoConfiguracao')->findOrFail($id);
+
+        // Produtos ativos + os que já estão no pedido (mesmo se desativados depois),
+        // para que o item não troque de produto sozinho ao salvar
+        $idsNoPedido = $pedido->itens->pluck('produto_id');
+        $produtos = Produtos::where('ativo', true)
+            ->orWhereIn('id', $idsNoPedido)
+            ->with([
+                'opcoes' => fn ($q) => $q->where('ativo', true)->orderBy('ordem'),
+                'opcoes.configuracoes' => fn ($q) => $q->where('ativo', true)->orderBy('ordem'),
+            ])
+            ->orderBy('nome')
+            ->get();
+
+        return view('pedidos.edit', compact('pedido', 'produtos'));
     }
 
     public function atualizar(Request $request, $id)
     {
         $pedido = Pedido::findOrFail($id);
 
-        // Validar dados do pedido
         $request->validate([
             'nome_cliente' => 'required|string|max:255',
             'tipo_entrega' => 'required|in:entrega,retirada',
             'data_entrega' => 'required|date',
             'numero_contato' => 'nullable|string|max:20',
-            'observacao' => 'nullable|string',
-            'rua' => 'nullable|string|max:255',
-            'numero' => 'nullable|string|max:10',
-            'bairro' => 'nullable|string|max:255',
-            'quadra' => 'nullable|numeric',
-            'lote' => 'nullable|numeric',
-            'cep' => 'nullable|numeric',
+            'observacao' => 'nullable|string|max:2000',
+            'image' => self::REGRA_FOTO,
             'itens' => 'required|array|min:1',
+            'itens.*.id' => 'nullable|integer',
             'itens.*.produto_id' => 'required|exists:produtos,id',
-            'itens.*.quantidade' => 'required|numeric|min:1',
+            'itens.*.quantidade' => 'required|integer|min:1',
+            'itens.*.configuracoes' => 'nullable|array',
+            ...$this->regrasEndereco($request, obrigatorio: false),
         ]);
 
-        // Atualizar dados do pedido
-        $pedido->update([
-            'nome_cliente' => $request->nome_cliente,
-            'tipo_entrega' => $request->tipo_entrega,
-            'data_entrega' => $request->data_entrega,
-            'numero_contato' => $request->numero_contato,
-            'observacao' => $request->observacao,
-            'rua' => $request->rua,
-            'numero' => $request->numero,
-            'bairro' => $request->bairro,
-            'quadra' => $request->quadra,
-            'lote' => $request->lote,
-            'cep' => $request->cep,
-        ]);
-
-        // Rastrear IDs de itens enviados
-        $idsEnviados = [];
-
-        // Atualizar ou criar itens do pedido
-        foreach ($request->itens as $item) {
+        // Valida as opções de todos os itens antes de gravar qualquer coisa
+        $itens = [];
+        $erros = [];
+        foreach (array_values($request->itens) as $i => $item) {
             $produto = Produtos::findOrFail($item['produto_id']);
-            $precoUnitario = $produto->preco;
-            $selectedConfigIds = [];
-
-            if (isset($item['configuracoes']) && is_array($item['configuracoes'])) {
-                foreach ($item['configuracoes'] as $opcaoId => $configIds) {
-                    $configIds = is_array($configIds) ? $configIds : [$configIds];
-                    foreach ($configIds as $configId) {
-                        $selectedConfigIds[] = $configId;
-                    }
-                }
+            $processado = $this->opcoesProduto->processar($produto, $item['configuracoes'] ?? []);
+            foreach ($processado['erros'] as $erro) {
+                $erros["itens.{$i}"] = "{$produto->nome}: {$erro}";
             }
 
-            $configuracoes = ProdutoConfiguracao::whereIn('id', $selectedConfigIds)->get();
-            foreach ($configuracoes as $configuracao) {
-                $precoUnitario += $configuracao->preco_adicional;
-            }
+            // Um item só pode ser alterado pelo pedido ao qual pertence
+            $existente = ! empty($item['id'])
+                ? PedidoItem::where('pedido_id', $pedido->id)->findOrFail($item['id'])
+                : null;
 
-            if (!empty($item['id'])) {
-                // Atualizar item existente
-                $pedidoItem = PedidoItem::findOrFail($item['id']);
-                $pedidoItem->update([
-                    'produto_id' => $item['produto_id'],
-                    'quantidade' => $item['quantidade'],
-                    'preco_unitario' => $precoUnitario,
-                ]);
-                $idsEnviados[] = $item['id'];
-            } else {
-                // Criar novo item
-                $novoItem = PedidoItem::create([
-                    'pedido_id' => $pedido->id,
-                    'produto_id' => $item['produto_id'],
-                    'quantidade' => $item['quantidade'],
-                    'preco_unitario' => $precoUnitario,
-                ]);
-                $idsEnviados[] = $novoItem->id;
-                $pedidoItem = $novoItem;
-            }
-
-            // Atualizar configurações do item
-            PedidoItemConfiguracao::where('pedido_item_id', $pedidoItem->id)->delete();
-
-            if (isset($item['configuracoes']) && is_array($item['configuracoes'])) {
-                foreach ($item['configuracoes'] as $opcaoId => $configIds) {
-                    $configIds = is_array($configIds) ? $configIds : [$configIds];
-                    foreach ($configIds as $configId) {
-                        $configuracao = ProdutoConfiguracao::find($configId);
-                        if ($configuracao) {
-                            PedidoItemConfiguracao::create([
-                                'pedido_item_id' => $pedidoItem->id,
-                                'produto_opcao_id' => $configuracao->produto_opcao_id,
-                                'produto_configuracao_id' => $configId,
-                                'quantidade' => 1,
-                            ]);
-                        }
-                    }
-                }
-            }
+            $itens[] = [$existente, $produto, (int) $item['quantidade'], $processado];
+        }
+        if ($erros) {
+            throw ValidationException::withMessages($erros);
         }
 
-        // Deletar itens que foram removidos (não estão no array de enviados)
-        PedidoItem::where('pedido_id', $pedido->id)
-            ->whereNotIn('id', $idsEnviados)
-            ->delete();
+        $foto = $this->enviarFoto($request->file('image'));
+
+        try {
+            DB::transaction(function () use ($pedido, $request, $itens, $foto) {
+                $pedido->update([
+                    'nome_cliente' => $request->nome_cliente,
+                    'tipo_entrega' => $request->tipo_entrega,
+                    'data_entrega' => $request->data_entrega,
+                    'numero_contato' => $request->numero_contato,
+                    'observacao' => $request->observacao,
+                    ...$this->dadosEndereco($request),
+                    ...($foto ? ['foto_inspiracao' => $foto['url']] : []),
+                ]);
+
+                $mantidos = [];
+                foreach ($itens as [$existente, $produto, $quantidade, $processado]) {
+                    $mantidos[] = $this->gravarItem($pedido, $produto, $quantidade, $processado, $existente)->id;
+                }
+
+                PedidoItem::where('pedido_id', $pedido->id)->whereNotIn('id', $mantidos)->delete();
+
+                $pedido->recalcularResumo();
+            });
+        } catch (Throwable $e) {
+            $this->removerFoto($foto);
+            throw $e;
+        }
 
         return redirect()->route('pedidos.gerenciar')->with('success', 'Pedido atualizado com sucesso!');
     }
 
+    // ---------------------------------------------------------------------
+    // Apoio
+    // ---------------------------------------------------------------------
 
+    /** Grava (ou atualiza) um item e as opções escolhidas, com o preço vindo do banco. */
+    private function gravarItem(Pedido $pedido, Produtos $produto, int $quantidade, array $processado, ?PedidoItem $item = null): PedidoItem
+    {
+        $dados = [
+            'pedido_id' => $pedido->id,
+            'produto_id' => $produto->id,
+            'quantidade' => $quantidade,
+            'preco_unitario' => (float) $produto->preco + $processado['preco_adicional'],
+        ];
+
+        if ($item) {
+            $item->update($dados);
+            $item->configuracoes()->delete();
+        } else {
+            $item = PedidoItem::create($dados);
+        }
+
+        foreach ($processado['configuracoes'] as $configuracao) {
+            PedidoItemConfiguracao::create([
+                'pedido_item_id' => $item->id,
+                'produto_opcao_id' => $configuracao->produto_opcao_id,
+                'produto_configuracao_id' => $configuracao->id,
+                'quantidade' => 1,
+            ]);
+        }
+
+        return $item;
+    }
+
+    private function mudarStatus($id, StatusPedido $status): void
+    {
+        $pedido = Pedido::findOrFail($id);
+        $pedido->status = $status;
+        $pedido->save();
+    }
+
+    private function buscar(Request $request)
+    {
+        $busca = trim((string) $request->input('search'));
+
+        return Pedido::query()->when($busca !== '', function ($query) use ($busca) {
+            $query->where(function ($q) use ($busca) {
+                $q->where('nome_cliente', 'like', "%{$busca}%")
+                    ->orWhere('numero_contato', 'like', "%{$busca}%");
+                if (ctype_digit($busca)) {
+                    $q->orWhere('id', (int) $busca);
+                }
+            });
+        });
+    }
+
+    /** Endereço obrigatório só quando o pedido é para entrega e o formulário exige. */
+    private function regrasEndereco(Request $request, bool $obrigatorio): array
+    {
+        $exigir = $obrigatorio && $request->input('tipo_entrega') === 'entrega' ? 'required' : 'nullable';
+
+        return [
+            'rua' => "{$exigir}|string|max:255",
+            'bairro' => "{$exigir}|string|max:255",
+            'numero' => "{$exigir}|string|max:10",
+            'cep' => [$exigir, self::REGRA_CEP],
+            'quadra' => 'nullable|string|max:20',
+            'lote' => 'nullable|string|max:20',
+        ];
+    }
+
+    private function dadosEndereco(Request $request): array
+    {
+        if ($request->input('tipo_entrega') !== 'entrega') {
+            return array_fill_keys(['rua', 'bairro', 'numero', 'quadra', 'lote', 'cep'], null);
+        }
+
+        return $request->only(['rua', 'bairro', 'numero', 'quadra', 'lote', 'cep']);
+    }
+
+    /** Antecedência mínima e horário de funcionamento definidos em config/loja.php. */
+    private function regraHorarioDeEntrega(): Closure
+    {
+        return function (string $attribute, $value, Closure $fail) {
+            try {
+                $data = Carbon::parse($value);
+            } catch (Throwable) {
+                return;
+            }
+
+            $antecedencia = config('loja.antecedencia_horas');
+            $abertura = config('loja.hora_abertura');
+            $fechamento = config('loja.hora_fechamento');
+            $hora = $data->format('H:i');
+
+            if ($data->lt(now()->addHours($antecedencia)) || $hora < $abertura || $hora > $fechamento) {
+                $fail("Pedidos com no mínimo {$antecedencia} horas de antecedência, entre {$abertura} e {$fechamento}.");
+            }
+        };
+    }
+
+    /** Envia a foto ao Cloudinary. Retorna url e public_id, ou null sem foto. */
+    private function enviarFoto(?UploadedFile $arquivo): ?array
+    {
+        if (! $arquivo) {
+            return null;
+        }
+
+        $upload = app(Cloudinary::class)->uploadApi()->upload($arquivo->getRealPath(), [
+            'folder' => 'bolos_inspiracao',
+            'transformation' => [
+                'quality' => 'auto',
+                'fetch_format' => 'auto',
+            ],
+        ]);
+
+        return ['url' => $upload['secure_url'], 'public_id' => $upload['public_id']];
+    }
+
+    /** Remove do Cloudinary uma foto enviada para um pedido que não chegou a ser salvo. */
+    private function removerFoto(?array $foto): void
+    {
+        if (! $foto) {
+            return;
+        }
+
+        try {
+            app(Cloudinary::class)->uploadApi()->destroy($foto['public_id']);
+        } catch (Throwable) {
+            report('Não foi possível remover a foto órfã '.$foto['public_id']);
+        }
+    }
+
+    private function mensagemWhatsApp(Pedido $pedido): string
+    {
+        $real = fn ($valor) => 'R$ '.number_format((float) $valor, 2, ',', '.');
+
+        $mensagem = "Olá, gostaria de fazer um pedido!\n"
+            ."\nPedido nº {$pedido->id}\n"
+            ."Cliente: {$pedido->nome_cliente}\n"
+            ."Número para contato: {$pedido->numero_contato}\n"
+            .'Data de Entrega: '.$pedido->data_entrega->format('d/m/Y H:i')."\n"
+            .'Tipo de Entrega: '.ucfirst($pedido->tipo_entrega)."\n"
+            .'Total: '.$real($pedido->total)."\n"
+            .'Foto de Inspiração: '.($pedido->foto_inspiracao ?? 'Não fornecida')."\n"
+            ."Itens do Pedido:\n";
+
+        foreach ($pedido->itens_pedido as $item) {
+            $mensagem .= "- {$item['produto']} (x{$item['quantidade']}) - ".$real($item['preco_unitario'])."\n";
+
+            foreach (collect($item['configuracoes'])->groupBy('opcao') as $opcao => $configs) {
+                $textos = $configs->map(fn ($c) => $c['configuracao']
+                    .($c['preco_adicional'] > 0 ? ' (+'.$real($c['preco_adicional']).')' : ''));
+                $mensagem .= "  └ {$opcao}: ".$textos->implode(', ')."\n";
+            }
+        }
+
+        if (! empty($pedido->observacao)) {
+            $mensagem .= "\nObservação: {$pedido->observacao}\n";
+        }
+
+        if ($pedido->tipo_entrega === 'entrega') {
+            $mensagem .= "\nEndereço de Entrega:\n"
+                ."{$pedido->rua}, Nº {$pedido->numero}, Bairro {$pedido->bairro}\n";
+            if ($pedido->quadra) {
+                $mensagem .= "Quadra: {$pedido->quadra} ";
+            }
+            if ($pedido->lote) {
+                $mensagem .= "Lote: {$pedido->lote} ";
+            }
+            $mensagem .= "\nCEP: {$pedido->cep}\n"
+                ."\nValor da Entrega: a combinar\n";
+        }
+
+        $mensagem .= "\nAguardo a confirmação! Obrigado(a).";
+
+        return $mensagem;
+    }
 }

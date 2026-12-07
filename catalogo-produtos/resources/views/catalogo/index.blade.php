@@ -92,6 +92,9 @@
 <section id="catalogo-section">
     <div class="catalogo-header">
         <h3 class="titulo"><strong>Catálogo de Produtos</strong></h3>
+        @if(session('error'))
+            <div class="alert alert-danger">{{ session('error') }}</div>
+        @endif
 
         <div class="filtro-container">
             <form action="{{ route('catalogo.index') }}#catalogo-section" method="GET" class="form-busca">
